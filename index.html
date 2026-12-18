@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="멍캠">
+<meta name="theme-color" content="#14161a">
+<title>멍캠</title>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<style>
+  :root { --bg:#14161a; --card:#1e2127; --line:#2c3038; --text:#e8eaed; --sub:#9aa0a6; --accent:#f5a623; --ok:#34c759; --warn:#ff453a; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",sans-serif; }
+  body { padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  [hidden] { display:none !important; }
+  h1 { font-size:28px; margin:0 0 4px; }
+  h2 { font-size:15px; margin:0 0 10px; color:var(--sub); font-weight:600; }
+  p { color:var(--sub); line-height:1.5; margin:6px 0; }
+  button, .btn { font:inherit; font-size:16px; border:0; border-radius:12px; padding:12px 16px; cursor:pointer;
+    background:var(--line); color:var(--text); }
+  button.primary { background:var(--accent); color:#1a1200; font-weight:700; }
+  button.small { font-size:13px; padding:7px 11px; border-radius:9px; }
+  input[type=text] { font:inherit; font-size:16px; padding:12px; border-radius:12px; border:1px solid var(--line);
+    background:var(--card); color:var(--text); width:100%; }
+  input[type=range] { width:100%; accent-color:var(--accent); }
+  input[type=checkbox] { width:20px; height:20px; accent-color:var(--accent); }
+  .wrap { max-width:960px; margin:0 auto; padding:16px; }
+  .card { background:var(--card); border-radius:16px; padding:16px; margin-bottom:12px; }
+  .row { display:flex; gap:10px; align-items:center; }
+  .row.wrapf { flex-wrap:wrap; }
+  .grow { flex:1; }
+  .grid { display:grid; gap:12px; grid-template-columns:1fr; }
+  @media (min-width:760px) { .grid { grid-template-columns:1.4fr 1fr; } }
+  video { width:100%; border-radius:14px; background:#000; display:block; }
+  .meter { height:10px; background:#0d0f12; border-radius:6px; position:relative; overflow:hidden; margin:6px 0 2px; }
+  .meter > i { position:absolute; left:0; top:0; bottom:0; width:0; background:var(--ok); transition:width .15s; }
+  .meter > b { position:absolute; top:0; bottom:0; width:2px; background:var(--accent); }
+  .pill { display:inline-block; padding:4px 10px; border-radius:99px; background:var(--line); font-size:13px; }
+  .pill.ok { background:rgba(52,199,89,.18); color:var(--ok); }
+  .pill.warn { background:rgba(255,69,58,.18); color:var(--warn); }
+  .badge { position:absolute; top:12px; left:12px; padding:6px 12px; border-radius:99px; font-weight:700;
+    background:rgba(0,0,0,.6); opacity:0; transition:opacity .3s; pointer-events:none; }
+  .badge.on { opacity:1; }
+  .vbox { position:relative; }
+  .log { list-style:none; margin:0; padding:0; max-height:260px; overflow:auto; font-size:14px; }
+  .log li { padding:8px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:8px; }
+  .log li span:last-child { color:var(--sub); white-space:nowrap; }
+  .qr { background:#fff; border-radius:12px; padding:8px; width:180px; height:180px; flex:none; }
+  .qr svg { width:100%; height:100%; display:block; }
+  code { background:#0d0f12; padding:2px 6px; border-radius:6px; word-break:break-all; }
+  label.set { display:block; margin:12px 0; }
+  label.set .row span:last-child { color:var(--sub); font-size:14px; }
+  #dim { position:fixed; inset:0; background:#000; z-index:50; display:flex; align-items:flex-end; justify-content:center;
+    color:#333; font-size:13px; padding-bottom:30px; }
+  #liveWrap { position:relative; }
+  #tapAudio { position:absolute; right:12px; bottom:12px; background:rgba(0,0,0,.65); }
+</style>
+</head>
+<body>
+
+<!-- 시작 화면 -->
+<section id="home" class="screen wrap" hidden>
+  <div style="padding:28px 0 12px">
+    <h1>🐶 멍캠</h1>
+    <p>집에 있는 아이패드나 노트북을 반려견 홈캠으로 써요.</p>
+  </div>
+  <div class="card">
+    <h2>이 기기를 카메라로 쓰기</h2>
+    <p>집에 둘 아이패드나 노트북에서 누르세요. 전원을 연결하고 화면을 켜 둔 채로 두어야 해요.</p>
+    <button class="primary" id="btnCam" style="width:100%;margin-top:8px">📷 카메라 시작</button>
+  </div>
+  <div class="card">
+    <h2>이 기기로 보기</h2>
+    <p>보통은 카메라 화면에 나오는 QR 코드를 폰으로 찍으면 바로 열려요. 연결 코드를 직접 입력해도 돼요.</p>
+    <div class="row" style="margin-top:8px">
+      <input type="text" id="codeInput" placeholder="연결 코드" autocapitalize="off" autocomplete="off">
+      <button id="btnView">보기</button>
+    </div>
+    <button id="btnResume" hidden style="width:100%;margin-top:10px">▶︎ 마지막으로 본 카메라 다시 보기</button>
+  </div>
+</section>
+
+<!-- 카메라 모드 -->
+<section id="camera" class="screen wrap" hidden>
+  <div class="row" style="margin-bottom:12px">
+    <h1 class="grow" style="font-size:22px">🐶 멍캠 · 카메라</h1>
+    <span class="pill" id="camStatus">준비 중</span>
+  </div>
+  <div class="grid">
+    <div>
+      <div class="vbox card" style="padding:8px">
+        <video id="camVideo" autoplay muted playsinline></video>
+        <div class="badge" id="camBadge"></div>
+      </div>
+      <div class="card">
+        <div class="row"><span class="grow">움직임</span><span class="pill" id="viewerCount">보는 사람 0명</span></div>
+        <div class="meter"><i id="motionBar"></i><b id="motionThr"></b></div>
+        <div style="margin-top:10px">소리</div>
+        <div class="meter"><i id="soundBar"></i><b id="soundThr"></b></div>
+        <p style="font-size:13px">주황색 선을 넘으면 감지돼요. 너무 자주 울리면 아래에서 민감도를 낮추세요.</p>
+        <div class="row wrapf" style="margin-top:8px">
+          <button class="small" id="btnDim">🌙 화면 어둡게</button>
+          <button class="small" id="btnFlip">🔄 카메라 전환</button>
+          <button class="small" id="btnTest">🔔 테스트 알림</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>최근 알림</h2>
+        <ul class="log" id="camLog"></ul>
+      </div>
+    </div>
+    <div>
+      <div class="card">
+        <h2>① 가족 폰에서 실시간 보기</h2>
+        <div class="row" style="align-items:flex-start">
+          <div class="qr" id="qr"></div>
+          <div class="grow">
+            <p>폰 카메라로 QR을 찍으면 실시간 화면이 열려요. 열린 화면을 <b>홈 화면에 추가</b>해 두면 앱처럼 쓸 수 있어요.</p>
+            <p>연결 코드: <code id="roomCode"></code></p>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>② 알림 받기 (ntfy 앱)</h2>
+        <p>가족 폰에 <b>ntfy</b> 앱(무료, App Store · Play 스토어)을 설치하고 아래 주제를 구독하세요.</p>
+        <div class="row" style="margin-top:8px">
+          <code id="topic" class="grow" style="padding:10px"></code>
+          <button class="small" id="btnCopyTopic">복사</button>
+        </div>
+        <p style="font-size:13px">주제 이름이 곧 비밀번호예요. 가족 말고는 공유하지 마세요.</p>
+      </div>
+      <div class="card">
+        <h2>감지 설정</h2>
+        <label class="set"><div class="row"><input type="checkbox" id="motionOn"><span class="grow">움직임 감지</span><span id="motionSensV"></span></div>
+          <input type="range" id="motionSens" min="1" max="10" step="1"></label>
+        <label class="set"><div class="row"><input type="checkbox" id="soundOn"><span class="grow">짖는 소리 감지</span><span id="soundSensV"></span></div>
+          <input type="range" id="soundSens" min="1" max="10" step="1"></label>
+        <label class="set"><div class="row"><span class="grow">같은 알림 다시 보내기까지</span>
+          <select id="cooldown" style="font:inherit;background:var(--line);color:var(--text);border:0;border-radius:8px;padding:6px">
+            <option value="60">1분</option><option value="180">3분</option><option value="300">5분</option>
+            <option value="600">10분</option><option value="1800">30분</option></select></div></label>
+        <label class="set"><div class="row"><input type="checkbox" id="notify"><span class="grow">폰으로 알림 보내기</span></div></label>
+        <label class="set"><div class="row"><input type="checkbox" id="snap"><span class="grow">알림에 사진 첨부</span></div>
+          <p style="font-size:13px">사진은 ntfy 서버에 몇 시간 동안 임시로 보관돼요.</p></label>
+        <button class="small" id="btnNewRoom" style="margin-top:6px">🔑 연결 코드 새로 만들기</button>
+        <p style="font-size:13px">새로 만들면 기존 QR과 알림 주제는 더 이상 쓸 수 없어요.</p>
+      </div>
+    </div>
+  </div>
+  <div id="dim" hidden>화면을 탭하면 다시 켜져요 · 감지는 계속 동작 중</div>
+</section>
+
+<!-- 보기 모드 -->
+<section id="viewer" class="screen wrap" hidden>
+  <div class="row" style="margin-bottom:12px">
+    <h1 class="grow" style="font-size:22px">🐶 멍캠</h1>
+    <span class="pill" id="vStatus">연결 중…</span>
+  </div>
+  <div id="liveWrap" class="card" style="padding:8px">
+    <video id="liveVideo" autoplay muted playsinline></video>
+    <div class="badge" id="vBadge"></div>
+    <button class="small" id="tapAudio">🔇 소리 켜기</button>
+  </div>
+  <div class="card">
+    <h2>최근 감지</h2>
+    <ul class="log" id="vLog"><li><span>아직 없어요</span><span></span></li></ul>
+  </div>
+  <p style="font-size:13px;text-align:center">앱을 닫아도 알림을 받으려면 ntfy 앱에서 카메라 화면에 나온 주제를 구독하세요.</p>
+</section>
+
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const PREFIX = 'mungcam-v1-';
+const PEER_OPTS = window.MUNGCAM_PEER || { debug: 1 };   // 테스트 때 자체 PeerServer 주소를 넣을 수 있음
+const NTFY = window.MUNGCAM_NTFY || 'https://ntfy.sh';
+const LABEL = { motion: '🐾 움직임 감지', sound: '🔊 짖는 소리 감지' };
+
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(PREFIX + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(PREFIX + k, JSON.stringify(v)); } catch {} },
+};
+function randCode(n = 12) {
+  const a = 'abcdefghjkmnpqrstuvwxyz23456789';
+  return [...crypto.getRandomValues(new Uint8Array(n))].map(x => a[x % a.length]).join('');
+}
+const camPeerId = room => 'mungcam-' + room;
+const topicOf   = room => 'mungcam-' + room;
+const viewerUrl = room => location.origin + location.pathname + '#room=' + room;
+const timeStr = t => new Date(t).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+function show(id) { document.querySelectorAll('.screen').forEach(e => e.hidden = e.id !== id); }
+function addLog(el, text, at = Date.now()) {
+  const ul = $(el);
+  if (ul.dataset.init !== '1') { ul.innerHTML = ''; ul.dataset.init = '1'; }
+  const li = document.createElement('li');
+  li.innerHTML = '<span></span><span></span>';
+  li.children[0].textContent = text; li.children[1].textContent = timeStr(at);
+  ul.prepend(li);
+  while (ul.children.length > 50) ul.lastChild.remove();
+}
+function flashBadge(el, text) {
+  const b = $(el); b.textContent = text; b.classList.add('on');
+  clearTimeout(b._t); b._t = setTimeout(() => b.classList.remove('on'), 2500);
+}
+function setPill(el, text, kind) { const p = $(el); p.textContent = text; p.className = 'pill' + (kind ? ' ' + kind : ''); }
+
+/* ───────────────────────── 시작 ───────────────────────── */
+let mode = 'home';
+const hashRoom = new URLSearchParams(location.hash.slice(1)).get('room');
+if (hashRoom) startViewer(hashRoom);
+else {
+  show('home');
+  const last = store.get('viewerRoom', null);
+  if (last) { $('#btnResume').hidden = false; $('#btnResume').onclick = () => { location.hash = 'room=' + last; location.reload(); }; }
+}
+$('#btnCam').onclick = startCamera;
+$('#btnView').onclick = () => {
+  const c = $('#codeInput').value.trim().toLowerCase();
+  if (c) { location.hash = 'room=' + c; location.reload(); }
+};
+
+/* ───────────────────────── 카메라 모드 ───────────────────────── */
+const S = Object.assign({ motionSens: 5, soundSens: 5, cooldown: 180, motionOn: true, soundOn: true,
+  notify: true, snap: true, facing: 'environment' }, store.get('settings', {}));
+const saveS = () => store.set('settings', S);
+
+let room, stream, peer, actx, analyser, srcNode, tbuf;
+const links = new Map();           // conn -> call
+let wakeLock = null;
+
+function getMedia() {
+  return navigator.mediaDevices.getUserMedia({
+    video: { facingMode: S.facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 15, max: 24 } },
+    // 짖는 소리를 잘 잡으려고 잡음 제거·자동 볼륨을 끔
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  });
+}
+
+async function startCamera() {
+  mode = 'camera';
+  room = store.get('room', null);
+  if (!room) { room = randCode(); store.set('room', room); }
+  show('camera');
+  try { stream = await getMedia(); }
+  catch (e) { alert('카메라와 마이크 권한이 필요해요.\n' + e.message); mode = 'home'; show('home'); return; }
+  attachStream();
+  setupAudio();
+  startPeer();
+  requestWakeLock();
+  renderPairing();
+  bindSettings();
+  setInterval(motionTick, 500);
+  setInterval(soundTick, 50);
+}
+
+function attachStream() {
+  const v = $('#camVideo'); v.srcObject = stream; v.play().catch(() => {});
+  stream.getTracks().forEach(t => t.onended = () => restartMedia());
+}
+
+let restarting = false;
+async function restartMedia() {
+  if (restarting) return; restarting = true;
+  try {
+    stream?.getTracks().forEach(t => { t.onended = null; t.stop(); });
+    stream = await getMedia();
+    attachStream();
+    setupAudio();
+    for (const call of links.values()) {
+      const pc = call?.peerConnection; if (!pc) continue;
+      for (const tr of pc.getTransceivers()) {
+        const kind = tr.receiver.track?.kind;
+        const t = stream.getTracks().find(x => x.kind === kind);
+        if (t && tr.sender) await tr.sender.replaceTrack(t);
+      }
+    }
+    restarting = false;
+  } catch (e) {
+    addLog('#camLog', '카메라 재시작 실패 · 5초 뒤 다시 시도');
+    setTimeout(() => { restarting = false; restartMedia(); }, 5000);
+  }
+}
+
+function setupAudio() {
+  if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+  actx.resume().catch(() => {});
+  try { srcNode?.disconnect(); } catch {}
+  srcNode = actx.createMediaStreamSource(stream);
+  // 개 짖는 소리의 주 대역(대략 350Hz~4kHz)만 남겨서 저음 소음(냉장고, 차 소리)을 줄임
+  const hp = actx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 350;
+  const lp = actx.createBiquadFilter(); lp.type = 'lowpass';  lp.frequency.value = 4000;
+  analyser = actx.createAnalyser(); analyser.fftSize = 1024;
+  const mute = actx.createGain(); mute.gain.value = 0;     // Safari가 그래프를 처리하도록 출력에 연결 (소리는 안 남)
+  srcNode.connect(hp); hp.connect(lp); lp.connect(analyser); analyser.connect(mute); mute.connect(actx.destination);
+  tbuf = new Float32Array(analyser.fftSize);
+}
+
+/* 움직임 감지: 64x48로 줄인 흑백 프레임끼리 비교 */
+const mc = document.createElement('canvas'); mc.width = 64; mc.height = 48;
+const mctx = mc.getContext('2d', { willReadFrequently: true });
+let prevFrame = null, motionHits = 0;
+function motionTick() {
+  const v = $('#camVideo'); if (v.readyState < 2) return;
+  mctx.drawImage(v, 0, 0, 64, 48);
+  const d = mctx.getImageData(0, 0, 64, 48).data;
+  const g = new Uint8ClampedArray(64 * 48);
+  for (let i = 0, j = 0; i < d.length; i += 4, j++) g[j] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
+  if (prevFrame) {
+    let changed = 0;
+    for (let j = 0; j < g.length; j++) if (Math.abs(g[j] - prevFrame[j]) > 25) changed++;
+    const ratio = changed / g.length;
+    const thr = (11 - S.motionSens) * 0.006;       // 민감도 10 → 화면의 0.6%, 1 → 6% 이상 바뀌면
+    if (ratio > 0.5) motionHits = 0;               // 화면 절반 이상이 한꺼번에 변하면 조명 변화로 보고 무시
+    else if (ratio > thr) { if (++motionHits >= 2) { motionHits = 0; if (S.motionOn) trigger('motion'); } }
+    else motionHits = 0;
+    $('#motionBar').style.width = Math.min(ratio / 0.08, 1) * 100 + '%';
+    $('#motionThr').style.left = Math.min(thr / 0.08, 1) * 100 + '%';
+  }
+  prevFrame = g;
+}
+
+/* 짖는 소리 감지: 주변 소음보다 확 커지는 짧은 소리가 5초 안에 2번 이상이면 짖음으로 판단 */
+let noiseFloor = -60, inBurst = false, burstStart = 0, bursts = [];
+function soundTick() {
+  if (!analyser) return;
+  analyser.getFloatTimeDomainData(tbuf);
+  let sum = 0; for (let i = 0; i < tbuf.length; i++) sum += tbuf[i] * tbuf[i];
+  const db = 10 * Math.log10(sum / tbuf.length + 1e-12);
+  const now = performance.now();
+  const margin = 32 - S.soundSens * 2.5;           // 민감도 10 → 소음보다 7dB, 1 → 29.5dB 커야 함
+  const thr = Math.max(noiseFloor + margin, -55);
+  const loud = db > thr;
+  if (!loud) noiseFloor = Math.min(-25, Math.max(-90, noiseFloor * 0.995 + db * 0.005));
+  if (loud && !inBurst) { inBurst = true; burstStart = now; }
+  else if (!loud && inBurst) {
+    inBurst = false;
+    const dur = now - burstStart;
+    if (dur >= 60 && dur <= 1500) bursts.push(now);  // 너무 긴 소리(청소기, TV)는 제외
+  }
+  bursts = bursts.filter(t => now - t < 5000);
+  if (bursts.length >= 2) { bursts = []; if (S.soundOn) trigger('sound'); }
+  $('#soundBar').style.width = Math.max(0, Math.min(1, (db + 80) / 70)) * 100 + '%';
+  $('#soundThr').style.left = Math.max(0, Math.min(1, (thr + 80) / 70)) * 100 + '%';
+}
+
+const lastSent = { motion: 0, sound: 0 };
+function trigger(type) {
+  const now = Date.now();
+  flashBadge('#camBadge', LABEL[type]);
+  const notified = now - lastSent[type] >= S.cooldown * 1000;
+  broadcast({ t: 'event', type, at: now, notified });
+  if (!notified) return;
+  lastSent[type] = now;
+  addLog('#camLog', LABEL[type], now);
+  if (S.notify) sendNtfy(type);
+}
+
+function snapshot() {
+  const v = $('#camVideo');
+  if (v.readyState < 2 || !v.videoWidth) return Promise.resolve(null);
+  const c = document.createElement('canvas');
+  c.width = 640; c.height = Math.round(640 * v.videoHeight / v.videoWidth);
+  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  return new Promise(r => c.toBlob(r, 'image/jpeg', 0.7));
+}
+
+async function sendNtfy(type, test = false) {
+  const msg = test ? '테스트 알림이에요. 눌러서 실시간 보기'
+    : type === 'motion' ? '반려견이 움직이고 있어요. 눌러서 실시간 보기' : '반려견이 짖고 있어요. 눌러서 실시간 보기';
+  const qs = new URLSearchParams({ title: test ? '🔔 멍캠 테스트' : LABEL[type], message: msg,
+    click: viewerUrl(room), priority: type === 'sound' ? '4' : '3' });
+  const url = `${NTFY}/${topicOf(room)}`;
+  try {
+    const blob = S.snap ? await snapshot() : null;
+    let res;
+    if (blob) { qs.set('filename', 'snapshot.jpg'); res = await fetch(`${url}?${qs}`, { method: 'PUT', body: blob }); }
+    else res = await fetch(`${url}?${qs}`, { method: 'POST', body: msg });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    if (test) addLog('#camLog', '테스트 알림 보냄');
+  } catch (e) { addLog('#camLog', '알림 전송 실패: ' + e.message); }
+}
+
+function broadcast(msg) { for (const c of links.keys()) if (c.open) { try { c.send(msg); } catch {} } }
+function updateViewers() { $('#viewerCount').textContent = `보는 사람 ${links.size}명`; }
+function dropLink(conn) {
+  const call = links.get(conn);
+  if (links.delete(conn)) { try { call?.close(); } catch {} try { conn.close(); } catch {} updateViewers(); }
+}
+
+function startPeer() {
+  peer = new Peer(camPeerId(room), PEER_OPTS);
+  peer.on('open', () => setPill('#camStatus', '● 동작 중', 'ok'));
+  peer.on('connection', conn => {
+    conn.on('open', () => {
+      // 보는 쪽이 접속하면 카메라 쪽에서 영상 통화를 걸어 줌 (보는 쪽은 카메라·마이크 불필요)
+      const call = peer.call(conn.peer, stream);
+      links.set(conn, call); updateViewers();
+      call.on('close', () => dropLink(conn));
+      call.on('error', () => dropLink(conn));
+      conn.send({ t: 'hello' });
+    });
+    conn.on('close', () => dropLink(conn));
+    conn.on('error', () => dropLink(conn));
+  });
+  peer.on('disconnected', () => {
+    setPill('#camStatus', '서버 재연결 중…', 'warn');
+    setTimeout(() => { if (!peer.destroyed && peer.disconnected) peer.reconnect(); }, 3000);
+  });
+  peer.on('error', err => {
+    if (err.type === 'unavailable-id') {
+      // 같은 코드로 다른 기기가 카메라를 켰거나, 직전 연결이 아직 서버에 남아 있음
+      setPill('#camStatus', '같은 코드의 카메라가 이미 켜져 있어요 · 재시도 중', 'warn');
+      setTimeout(() => { peer.destroy(); startPeer(); }, 15000);
+    } else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(err.type)) {
+      setPill('#camStatus', '네트워크 문제 · 재연결 중…', 'warn');
+      setTimeout(() => { if (!peer.destroyed && peer.disconnected) peer.reconnect(); }, 5000);
+    }
+  });
+}
+
+async function requestWakeLock() {
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || mode !== 'camera') return;
+  requestWakeLock();
+  actx?.resume().catch(() => {});
+  if (stream && stream.getTracks().some(t => t.readyState === 'ended')) restartMedia();
+});
+
+function renderPairing() {
+  const url = viewerUrl(room);
+  try {
+    const q = qrcode(0, 'M'); q.addData(url); q.make();
+    $('#qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+  } catch { $('#qr').textContent = url; }
+  $('#roomCode').textContent = room;
+  $('#topic').textContent = topicOf(room);
+}
+
+let settingsBound = false;
+function bindSettings() {
+  if (settingsBound) return; settingsBound = true;
+  const sensTxt = v => v <= 3 ? '둔감' : v >= 8 ? '민감' : '보통';
+  for (const k of ['motionSens', 'soundSens']) {
+    const el = $('#' + k); el.value = S[k]; $('#' + k + 'V').textContent = sensTxt(S[k]);
+    el.oninput = () => { S[k] = +el.value; $('#' + k + 'V').textContent = sensTxt(S[k]); saveS(); };
+  }
+  for (const k of ['motionOn', 'soundOn', 'notify', 'snap']) {
+    const el = $('#' + k); el.checked = S[k];
+    el.onchange = () => { S[k] = el.checked; saveS(); };
+  }
+  $('#cooldown').value = String(S.cooldown);
+  $('#cooldown').onchange = e => { S.cooldown = +e.target.value; saveS(); };
+  $('#btnFlip').onclick = () => { S.facing = S.facing === 'user' ? 'environment' : 'user'; saveS(); restartMedia(); };
+  $('#btnTest').onclick = () => sendNtfy('motion', true);
+  $('#btnDim').onclick = () => { $('#dim').hidden = false; };
+  $('#dim').onclick = () => { $('#dim').hidden = true; };
+  $('#btnCopyTopic').onclick = () => navigator.clipboard?.writeText(topicOf(room)).then(() => $('#btnCopyTopic').textContent = '복사됨');
+  $('#btnNewRoom').onclick = () => {
+    if (!confirm('연결 코드를 새로 만들까요? 가족 폰에서 QR을 다시 찍고, ntfy 주제도 다시 구독해야 해요.')) return;
+    store.set('room', randCode()); location.reload();
+  };
+}
+
+/* ───────────────────────── 보기 모드 ───────────────────────── */
+function startViewer(room) {
+  mode = 'viewer';
+  store.set('viewerRoom', room);
+  show('viewer');
+  const v = $('#liveVideo');
+  let peer, conn, retryT, call;
+
+  $('#tapAudio').onclick = () => {
+    v.muted = !v.muted; v.play().catch(() => {});
+    $('#tapAudio').textContent = v.muted ? '🔇 소리 켜기' : '🔊 소리 끄기';
+  };
+
+  function scheduleRetry(ms = 5000) { clearTimeout(retryT); retryT = setTimeout(connect, ms); }
+  function connect() {
+    clearTimeout(retryT);
+    if (!peer || peer.destroyed) return;
+    if (peer.disconnected) { peer.reconnect(); return; }   // 'open'이 다시 오면 connect가 호출됨
+    try { conn?.close(); } catch {}
+    setPill('#vStatus', '연결 중…');
+    const c = peer.connect(camPeerId(room), { reliable: true });
+    conn = c;
+    c.on('open', () => setPill('#vStatus', '● 실시간', 'ok'));
+    c.on('data', onData);
+    c.on('close', () => { if (conn === c) { setPill('#vStatus', '연결 끊김 · 다시 연결 중', 'warn'); scheduleRetry(); } });
+    c.on('error', () => { if (conn === c) scheduleRetry(); });
+    // 영상이 15초 안에 안 오면 다시 시도
+    setTimeout(() => { if (conn === c && !v.srcObject) scheduleRetry(0); }, 15000);
+  }
+  function onData(msg) {
+    if (msg?.t !== 'event') return;
+    flashBadge('#vBadge', LABEL[msg.type]);
+    if (msg.notified) addLog('#vLog', LABEL[msg.type], msg.at);
+  }
+
+  peer = new Peer(PEER_OPTS);
+  peer.on('open', connect);
+  peer.on('call', c => {
+    try { call?.close(); } catch {}
+    call = c;
+    c.answer();                                   // 보기만 하므로 내 영상은 보내지 않음
+    c.on('stream', s => { v.srcObject = s; v.play().catch(() => {}); });
+    c.on('close', () => { if (call === c) { v.srcObject = null; scheduleRetry(2000); } });
+  });
+  peer.on('error', err => {
+    if (err.type === 'peer-unavailable') { setPill('#vStatus', '카메라 기기가 꺼져 있어요 · 다시 시도 중', 'warn'); scheduleRetry(8000); }
+    else if (['network', 'server-error', 'socket-error', 'socket-closed', 'disconnected'].includes(err.type)) { setPill('#vStatus', '네트워크 문제 · 다시 시도 중', 'warn'); scheduleRetry(5000); }
+  });
+  peer.on('disconnected', () => scheduleRetry(3000));
+
+  // 폰에서 앱을 다시 열었을 때 즉시 재연결
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && (!conn || !conn.open || !v.srcObject)) { v.srcObject = null; connect(); }
+  });
+}
+</script>
+</body>
+</html>
