@@ -78,7 +78,17 @@
   .ctl { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
   .ctl button { font-size:15px; padding:14px 8px; }
   .ctl button.on { background:var(--accent); color:#1a1200; font-weight:700; }
-  #btnTalk { grid-column:1 / -1; font-size:17px; padding:16px; }
+  #btnTalk { grid-column:1 / -1; font-size:17px; padding:18px; user-select:none; -webkit-user-select:none;
+    -webkit-touch-callout:none; touch-action:none; }
+  #btnTalk.wait { background:#3a3f49; }
+  .recBadge { position:absolute; top:12px; right:12px; padding:6px 12px; border-radius:99px; background:rgba(255,69,58,.9);
+    font-weight:700; font-variant-numeric:tabular-nums; }
+  #liveWrap.full .recBadge, #liveWrap:fullscreen .recBadge { top:max(16px, env(safe-area-inset-top)); right:max(16px, env(safe-area-inset-right)); }
+  #btnRec.on { background:rgba(255,69,58,.9); }
+  #shotFlash { position:absolute; inset:0; background:#fff; opacity:0; pointer-events:none; transition:opacity .25s; border-radius:14px; }
+  #mediaModal { position:fixed; inset:0; z-index:200; background:rgba(0,0,0,.82); display:flex; align-items:center; justify-content:center; }
+  #mediaModal .mm { background:var(--card); border-radius:16px; padding:14px; width:min(520px, 92vw); max-height:92vh; overflow:auto; }
+  #mmPreview img, #mmPreview video { width:100%; max-height:58vh; object-fit:contain; border-radius:10px; background:#000; display:block; }
   #btnTalk.on { background:var(--warn); color:#fff; }
   .talkBadge { position:absolute; top:12px; right:12px; padding:6px 12px; border-radius:99px; background:rgba(255,69,58,.85); font-weight:700; }
   #vConn { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); padding:10px 16px; border-radius:12px;
@@ -204,9 +214,25 @@
     <video id="liveVideo" autoplay muted playsinline></video>
     <div class="badge" id="vBadge"></div>
     <div id="vConn" hidden></div>
+    <div id="shotFlash"></div>
+    <div class="recBadge" id="recBadge" hidden>● 녹화 00:00</div>
     <div class="vctl">
+      <button class="small" id="btnShot" title="캡처">📸</button>
+      <button class="small" id="btnRec" title="녹화">⏺</button>
       <button class="small" id="tapAudio">🔇 소리 켜기</button>
       <button class="small" id="btnFull" title="전체화면">⛶ 전체화면</button>
+    </div>
+    <div id="mediaModal" hidden>
+      <div class="mm">
+        <div id="mmPreview"></div>
+        <p id="mmInfo" style="font-size:14px"></p>
+        <div class="row">
+          <button class="primary grow" id="mmShare">📤 사진 앱에 저장·공유</button>
+          <button class="grow" id="mmSave">📥 파일로 저장</button>
+          <button id="mmClose">닫기</button>
+        </div>
+        <p style="font-size:12px" id="mmHelp">아이폰: <b>사진 앱에 저장·공유</b> → '이미지 저장' 또는 '비디오 저장'을 누르세요. 파일로 저장하면 '파일' 앱의 다운로드 폴더에 들어가요.</p>
+      </div>
     </div>
   </div>
   <div class="card">
@@ -219,11 +245,11 @@
   <div class="card">
     <h2>카메라 쪽 제어</h2>
     <div class="ctl">
-      <button id="btnTalk">🎙 말하기</button>
+      <button id="btnTalk">🎙 누르고 있는 동안 말하기</button>
       <button id="btnTorch" hidden>🔦 플래시</button>
       <button id="btnLight">💡 화면 조명</button>
     </div>
-    <p style="font-size:13px" id="ctlHelp">말하기를 누르면 내 목소리가 카메라 기기 스피커로 나가요. 끝나면 한 번 더 누르세요. 말하는 동안에는 카메라 소리가 잠시 꺼져요.<br>화면 조명은 카메라 기기 화면을 하얗게 밝혀요. 플래시 버튼은 플래시를 켤 수 있는 기기에서만 나와요.</p>
+    <p style="font-size:13px" id="ctlHelp">말하기 버튼을 <b>누르고 있는 동안</b> 내 목소리가 카메라 기기 스피커로 나가요. 손을 떼면 끝나요. 처음 한 번은 마이크를 연결하느라 1초쯤 걸려요. 말하는 동안에는 카메라 소리가 잠시 꺼져요.<br>화면 조명은 카메라 기기 화면을 하얗게 밝혀요. 플래시 버튼은 플래시를 켤 수 있는 기기에서만 나와요.</p>
   </div>
   <div class="card">
     <div class="row"><h2 class="grow" style="margin:0">소리 크기</h2><span id="volV" style="font-size:14px;color:var(--sub)"></span></div>
@@ -634,9 +660,15 @@ const capsMsg = () => ({ t: 'caps', torch: torchSupported(), torchOn: remote.tor
 const sendCaps = () => broadcast(capsMsg());
 
 let talkFrom = null, talkEndAt = 0, talkNode = null;
+// 목소리 연결(talkSession)은 버튼을 뗀 뒤에도 잠깐 유지되고, 실제로 누르고 있는 동안(talkFrom)만 '재생 중' 표시와 감지 쉬기
+let talkSession = null;
+function setTalking(conn, on) {
+  if (on) { talkFrom = conn; $('#camTalk').hidden = false; }
+  else if (talkFrom === conn) { talkFrom = null; talkEndAt = performance.now(); $('#camTalk').hidden = true; }
+}
 function playTalk(conn, s) {
   stopTalk();
-  talkFrom = conn;
+  talkSession = conn;
   const a = $('#talkAudio');
   a.srcObject = s; a.muted = false; a.volume = 1;
   a.play().catch(() => {
@@ -647,12 +679,11 @@ function playTalk(conn, s) {
       a.muted = true; a.play().catch(() => {});
     } catch {}
   });
-  $('#camTalk').hidden = false;
 }
 function stopTalk(conn) {
-  if (conn && talkFrom !== conn) return;
+  if (conn && talkSession !== conn && talkFrom !== conn) return;
   if (talkFrom) talkEndAt = performance.now();
-  talkFrom = null;
+  talkFrom = null; talkSession = null;
   const a = $('#talkAudio'); a.srcObject = null;
   if (talkNode) { try { talkNode.src.disconnect(); talkNode.g.disconnect(); } catch {} talkNode = null; }
   $('#camTalk').hidden = true;
@@ -685,7 +716,7 @@ function startPeer() {
       }
       if (msg?.t === 'torch') setTorch(msg.on).then(sendCaps);
       if (msg?.t === 'light') { setLight(msg.on); sendCaps(); }
-      if (msg?.t === 'talk' && !msg.on) stopTalk(conn);
+      if (msg?.t === 'talk') setTalking(conn, !!msg.on);
     });
     conn.on('close', () => { stopTalk(conn); dropLink(conn); });
     conn.on('error', () => dropLink(conn));
@@ -869,6 +900,7 @@ function startViewer(room) {
       c.on('stream', s => {
         if (call !== c) return;
         gotStream = true; reconnecting = false; lastMsg = Date.now();
+        if (v.srcObject && v.srcObject !== s) stopRec('연결이 바뀌어 녹화를 멈췄어요.');
         v.srcObject = s; v.play().catch(() => {});
         setOverlay(null);
         setPill('#vStatus', '● 실시간', 'ok');
@@ -970,31 +1002,164 @@ function startViewer(room) {
   $('#btnTorch').onclick = () => { if (conn?.open) conn.send({ t: 'torch', on: !camCaps.torchOn }); };
   $('#btnLight').onclick = () => { if (conn?.open) conn.send({ t: 'light', on: !camCaps.lightOn }); };
 
-  let talkStream = null, talkCall = null, mutedBeforeTalk = true;
-  async function startTalk() {
-    if (!conn?.open || !peer?.open) { alert('카메라와 연결된 뒤에 눌러 주세요.'); return; }
+  /* 무전기처럼 누르고 있는 동안만 말하기.
+     마이크 연결은 처음 누를 때 만들고, 손을 뗀 뒤 20초 동안 유지해서 다음엔 바로 말할 수 있게 함 (그동안 소리는 꺼 둠) */
+  let talkStream = null, talkCall = null, talkPeer = null, talkPressed = false, talkIdleT = null, mutedBeforeTalk = true;
+  const talkBtn = $('#btnTalk');
+  const paintTalk = st => {
+    talkBtn.classList.toggle('on', st === 'on'); talkBtn.classList.toggle('wait', st === 'wait');
+    talkBtn.textContent = st === 'on' ? '🔴 말하는 중… 손을 떼면 끝' : st === 'wait' ? '⏳ 마이크 연결 중… 계속 누르고 있어요' : '🎙 누르고 있는 동안 말하기';
+  };
+  const setMic = on => talkStream?.getAudioTracks().forEach(t => t.enabled = on);
+  async function ensureTalkSession() {
+    if (talkStream && talkCall && talkPeer === peer && talkStream.getAudioTracks().some(t => t.readyState === 'live')) return true;
+    closeTalkSession();
+    if (!conn?.open || !peer?.open) { alert('카메라와 연결된 뒤에 눌러 주세요.'); return false; }
     try {
       talkStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     } catch (e) {
       alert('마이크를 쓸 수 없어요. 브라우저와 폰 설정에서 마이크 권한을 허용해 주세요.\n' + (e?.name || ''));
-      return;
+      return false;
     }
-    // 내 목소리가 카메라를 거쳐 다시 들리지 않도록 말하는 동안 카메라 소리를 끔
-    mutedBeforeTalk = v.muted; v.muted = true;
+    setMic(false);
     talkCall = peer.call(camPeerId(room), talkStream, { metadata: { type: 'talk' } });
-    $('#btnTalk').classList.add('on'); $('#btnTalk').textContent = '🔴 말하는 중… (누르면 끝)';
+    talkPeer = peer;
+    return true;
   }
-  function stopTalkV() {
-    if (!talkStream && !talkCall) return;
-    try { if (conn?.open) conn.send({ t: 'talk', on: false }); } catch {}
+  function closeTalkSession() {
+    clearTimeout(talkIdleT);
     try { talkCall?.close(); } catch {}
     talkStream?.getTracks().forEach(t => t.stop());
-    talkStream = null; talkCall = null;
+    talkStream = null; talkCall = null; talkPeer = null;
+  }
+  async function pressTalk(e) {
+    e?.preventDefault?.();
+    try { if (e?.pointerId != null) talkBtn.setPointerCapture(e.pointerId); } catch {}
+    if (talkPressed) return;
+    talkPressed = true; clearTimeout(talkIdleT);
+    // 내 목소리가 카메라를 거쳐 다시 들리지 않도록 누르는 동안 카메라 소리를 끔
+    mutedBeforeTalk = v.muted; v.muted = true;
+    const warm = !!(talkStream && talkCall && talkPeer === peer);
+    if (!warm) paintTalk('wait');
+    const ok = await ensureTalkSession();
+    if (!ok) { talkPressed = false; v.muted = mutedBeforeTalk; paintTalk('idle'); return; }
+    if (!talkPressed) { talkIdleT = setTimeout(closeTalkSession, 20000); return; }   // 연결하는 사이에 손을 뗌
+    if (!warm) await new Promise(r => setTimeout(r, 400));                          // 처음엔 연결이 잡힐 시간을 조금 줌
+    if (!talkPressed) { talkIdleT = setTimeout(closeTalkSession, 20000); return; }
+    setMic(true);
+    try { conn?.open && conn.send({ t: 'talk', on: true }); } catch {}
+    paintTalk('on');
+  }
+  function releaseTalk() {
+    if (!talkPressed) return;
+    talkPressed = false;
+    setMic(false);
+    try { conn?.open && conn.send({ t: 'talk', on: false }); } catch {}
     v.muted = mutedBeforeTalk; v.play().catch(() => {});
     $('#tapAudio').textContent = v.muted ? '🔇 소리 켜기' : '🔊 소리 끄기';
-    $('#btnTalk').classList.remove('on'); $('#btnTalk').textContent = '🎙 말하기';
+    paintTalk('idle');
+    clearTimeout(talkIdleT); talkIdleT = setTimeout(closeTalkSession, 20000);
   }
-  $('#btnTalk').onclick = () => talkStream ? stopTalkV() : startTalk();
+  function stopTalkV() { releaseTalk(); closeTalkSession(); }
+  talkBtn.addEventListener('pointerdown', pressTalk);
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => talkBtn.addEventListener(ev, releaseTalk));
+  talkBtn.addEventListener('contextmenu', e => e.preventDefault());
+  talkBtn.addEventListener('click', e => e.preventDefault());
+  window.addEventListener('blur', releaseTalk);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') stopTalkV(); });
+
+  /* 캡처와 녹화: 보는 폰 안에서 처리하고 서버로 보내지 않음 */
+  const stamp = () => { const d = new Date(), z = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`; };
+  const fmtDur = sec => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+  let mm = null;     // { blob, name, url }
+  function openModal(blob, ext, info) {
+    closeModal();
+    // 한글 파일 이름은 일부 브라우저에서 "download"로 바뀌어서 영문 사용
+    const name = `mungucam_${stamp()}.${ext}`, url = URL.createObjectURL(blob);
+    mm = { blob, name, url };
+    const pv = $('#mmPreview'); pv.innerHTML = '';
+    const el = document.createElement(blob.type.startsWith('image') ? 'img' : 'video');
+    el.src = url; if (el.tagName === 'VIDEO') { el.controls = true; el.playsInline = true; }
+    pv.append(el);
+    $('#mmInfo').textContent = info || '';
+    const file = new File([blob], name, { type: blob.type });
+    $('#mmShare').hidden = !(navigator.canShare && navigator.canShare({ files: [file] }));
+    $('#mediaModal').hidden = false;
+  }
+  function closeModal() {
+    if (mm) URL.revokeObjectURL(mm.url);
+    mm = null; $('#mmPreview').innerHTML = ''; $('#mediaModal').hidden = true;
+  }
+  $('#mmClose').onclick = closeModal;
+  $('#mmShare').onclick = async () => {
+    if (!mm) return;
+    try { await navigator.share({ files: [new File([mm.blob], mm.name, { type: mm.blob.type })] }); }
+    catch (e) { if (e?.name !== 'AbortError') alert('공유하지 못했어요. 파일로 저장을 눌러 주세요.'); }
+  };
+  $('#mmSave').onclick = () => {
+    if (!mm) return;
+    const a = document.createElement('a'); a.href = mm.url; a.download = mm.name;
+    document.body.append(a); a.click(); a.remove();
+  };
+
+  $('#btnShot').onclick = () => {
+    if (!v.videoWidth) { alert('영상이 나온 뒤에 눌러 주세요.'); return; }
+    const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+    const g = c.getContext('2d'); g.drawImage(v, 0, 0);
+    // 찍은 시각을 왼쪽 아래에 표시
+    const fs = Math.max(12, Math.round(c.height / 26));
+    g.font = `600 ${fs}px -apple-system, sans-serif`; g.textBaseline = 'bottom';
+    g.shadowColor = 'rgba(0,0,0,.8)'; g.shadowBlur = 4; g.fillStyle = '#fff';
+    g.fillText('멍구캠 ' + new Date().toLocaleString('ko-KR'), Math.round(fs * 0.6), c.height - Math.round(fs * 0.5));
+    const fl = $('#shotFlash'); fl.style.transition = 'none'; fl.style.opacity = '.85';
+    requestAnimationFrame(() => { fl.style.transition = 'opacity .35s'; fl.style.opacity = '0'; });
+    c.toBlob(b => b && openModal(b, 'jpg', `${c.width}×${c.height} · 화질을 '높음'으로 두면 더 선명하게 찍혀요`), 'image/jpeg', 0.92);
+  };
+
+  const REC_MAX = 10 * 60;   // 최대 10분
+  let rec = null, recChunks = [], recStart = 0, recTimer = null, recNote = '', recByUser = false;
+  const pickMime = () => ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+    .find(m => window.MediaRecorder?.isTypeSupported?.(m)) || '';
+  const paintRec = () => {
+    $('#btnRec').classList.toggle('on', !!rec); $('#btnRec').textContent = rec ? '⏹' : '⏺';
+    $('#recBadge').hidden = !rec;
+    if (rec) $('#recBadge').textContent = '● 녹화 ' + fmtDur((Date.now() - recStart) / 1000);
+  };
+  function startRec() {
+    if (!window.MediaRecorder) { alert('이 브라우저는 녹화를 지원하지 않아요.'); return; }
+    if (!v.srcObject || !v.videoWidth) { alert('영상이 나온 뒤에 눌러 주세요.'); return; }
+    const mime = pickMime();
+    let r;
+    try { r = new MediaRecorder(v.srcObject, mime ? { mimeType: mime, videoBitsPerSecond: 2_500_000 } : undefined); }
+    catch (e) { alert('녹화를 시작하지 못했어요.\n' + (e?.message || '')); return; }
+    recChunks = []; recNote = ''; recByUser = false;
+    r.ondataavailable = e => { if (e.data && e.data.size) recChunks.push(e.data); };
+    r.onerror = () => stopRec('녹화 중 문제가 생겨 멈췄어요.');
+    r.onstop = () => {
+      clearInterval(recTimer);
+      const dur = (Date.now() - recStart) / 1000;
+      if (!recNote && !recByUser) recNote = '연결이 끊겨 녹화를 멈췄어요.';   // 영상이 끊기면 브라우저가 스스로 멈춤
+      const type = ((r.mimeType || mime || 'video/webm').split(';')[0]) || 'video/webm';
+      const blob = new Blob(recChunks, { type });
+      rec = null; paintRec();
+      if (!blob.size) { alert('녹화된 내용이 없어요.'); return; }
+      openModal(blob, type.includes('mp4') ? 'mp4' : 'webm',
+        `${fmtDur(dur)} · ${(blob.size / 1048576).toFixed(1)}MB` + (recNote ? ' · ' + recNote : ''));
+    };
+    rec = r; recStart = Date.now();
+    r.start(1000);
+    recTimer = setInterval(() => { paintRec(); if ((Date.now() - recStart) / 1000 >= REC_MAX) stopRec('최대 10분까지 녹화돼요.'); }, 500);
+    paintRec();
+  }
+  function stopRec(note) {
+    if (!rec) return;
+    if (note) recNote = note;
+    try { rec.stop(); } catch { rec = null; paintRec(); }
+  }
+  $('#btnRec').onclick = () => { if (rec) { recByUser = true; stopRec(); } else startRec(); };
+  // 앱을 내리면 아이폰이 녹화를 멈추므로 그때까지 녹화된 것을 저장
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') stopRec('앱을 나가서 녹화를 멈췄어요.'); });
 
   function onData(msg) {
     lastMsg = Date.now();
