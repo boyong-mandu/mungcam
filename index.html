@@ -49,7 +49,8 @@
   .log { list-style:none; margin:0; padding:0; max-height:260px; overflow:auto; font-size:14px; }
   .log li { padding:8px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:8px; }
   .log li span:last-child { color:var(--sub); white-space:nowrap; }
-  .qr { background:#fff; border-radius:12px; padding:8px; width:180px; height:180px; flex:none; }
+  .qr { background:#fff; border-radius:12px; padding:8px; width:200px; height:200px; flex:none; }
+  textarea { font:13px ui-monospace,monospace; width:100%; min-height:90px; padding:10px; border-radius:10px; border:1px solid var(--line); background:#0d0f12; color:var(--text); }
   .qr svg { width:100%; height:100%; display:block; }
   code { background:#0d0f12; padding:2px 6px; border-radius:6px; word-break:break-all; }
   label.set { display:block; margin:12px 0; }
@@ -125,7 +126,18 @@
         </div>
       </div>
       <div class="card">
-        <h2>② 알림 받기 (ntfy 앱)</h2>
+        <h2>② 모바일 데이터로 볼 때: 중계 서버(TURN)</h2>
+        <p>두 기기가 모두 모바일 데이터를 쓰거나 회사 와이파이에 있으면 직접 연결이 막혀서 중계 서버가 필요해요. TURN 서비스(Metered, Cloudflare 등)에서 받은 설정(<code>iceServers</code> 코드)을 그대로 붙여 넣으세요.</p>
+        <textarea id="iceText" placeholder='{ urls: "turn:...", username: "...", credential: "..." }' autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
+        <div class="row" style="margin-top:8px">
+          <button class="small" id="btnIceSave">저장</button>
+          <button class="small" id="btnIceClear">지우기</button>
+          <span class="grow" id="iceState" style="font-size:13px;color:var(--sub)"></span>
+        </div>
+        <p style="font-size:13px">저장하면 QR이 바뀌어요. 가족 폰에서 <b>QR을 다시 한 번 찍어</b> 주세요. 중계 설정은 QR에만 담기고 GitHub에는 올라가지 않아요.</p>
+      </div>
+      <div class="card">
+        <h2>③ 알림 받기 (ntfy 앱)</h2>
         <p>가족 폰에 <b>ntfy</b> 앱(무료, App Store · Play 스토어)을 설치하고 아래 주제를 구독하세요.</p>
         <div class="row" style="margin-top:8px">
           <code id="topic" class="grow" style="padding:10px"></code>
@@ -190,7 +202,54 @@ function randCode(n = 12) {
 }
 const camPeerId = room => 'mungcam-' + room;
 const topicOf   = room => 'mungcam-' + room;
-const viewerUrl = room => location.origin + location.pathname + '#room=' + room;
+const viewerUrl = (room, ice) => location.origin + location.pathname + '#room=' + room + (ice && ice.length ? '&ice=' + packIce(ice) : '');
+
+/* 중계 서버(TURN) 설정: 붙여 넣은 코드에서 urls/username/credential만 뽑아냄 (JSON, JS 객체 모두 가능) */
+function parseIce(text) {
+  const out = [];
+  for (const m of text.matchAll(/\{[^{}]*\}/g)) {
+    const o = m[0];
+    const field = k => { const r = o.match(new RegExp('["\']?' + k + '["\']?\\s*:\\s*["\']([^"\']+)["\']')); return r && r[1]; };
+    const urls = [...o.matchAll(/(?:stuns?|turns?):[^\s"',\]]+/g)].map(x => x[0]);
+    if (!urls.length) continue;
+    const srv = { urls };
+    const u = field('username'), c = field('credential');
+    if (u) srv.username = u; if (c) srv.credential = c;
+    out.push(srv);
+  }
+  return out;
+}
+const hasTurn = ice => !!ice && ice.some(s => [].concat(s.urls).some(u => /^turns?:/.test(u)));
+const b64u = s => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const ub64u = s => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))));
+function packIce(ice) {   // 같은 계정의 주소를 묶어서 QR을 짧게
+  const g = {};
+  for (const s of ice) {
+    const k = (s.username || '') + '\n' + (s.credential || '');
+    (g[k] = g[k] || [[], s.username || '', s.credential || ''])[0].push(...[].concat(s.urls));
+  }
+  return b64u(JSON.stringify(Object.values(g)));
+}
+function unpackIce(str) {
+  try { return JSON.parse(ub64u(str)).map(([urls, u, c]) => u ? { urls, username: u, credential: c } : { urls }); }
+  catch { return null; }
+}
+function peerOpts(ice) {
+  const o = Object.assign({}, PEER_OPTS);
+  if (hasTurn(ice)) o.config = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, ...ice] };
+  return o;
+}
+/* 실제로 직접 연결인지 중계 경유인지 확인 */
+async function routeType(pc) {
+  try {
+    const st = await pc.getStats(); let pair;
+    st.forEach(r => { if (r.type === 'transport' && r.selectedCandidatePairId) pair = st.get(r.selectedCandidatePairId); });
+    if (!pair) st.forEach(r => { if (!pair && r.type === 'candidate-pair' && r.state === 'succeeded' && (r.nominated || r.selected)) pair = r; });
+    if (!pair) return '';
+    const l = st.get(pair.localCandidateId), r = st.get(pair.remoteCandidateId);
+    return (l?.candidateType === 'relay' || r?.candidateType === 'relay') ? '중계 경유' : '직접 연결';
+  } catch { return ''; }
+}
 const timeStr = t => new Date(t).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 function show(id) { document.querySelectorAll('.screen').forEach(e => e.hidden = e.id !== id); }
 function addLog(el, text, at = Date.now()) {
@@ -392,7 +451,7 @@ function dropLink(conn) {
 }
 
 function startPeer() {
-  peer = new Peer(camPeerId(room), PEER_OPTS);
+  peer = new Peer(camPeerId(room), peerOpts(S.ice));
   peer.on('open', () => setPill('#camStatus', '● 동작 중', 'ok'));
   peer.on('connection', conn => {
     conn.on('open', () => {
@@ -433,7 +492,8 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function renderPairing() {
-  const url = viewerUrl(room);
+  const url = viewerUrl(room, S.ice);
+  $('#iceState').textContent = hasTurn(S.ice) ? '✅ 중계 서버 설정됨' : '중계 서버 없음 (같은 와이파이·집 인터넷에선 대부분 괜찮아요)';
   try {
     const q = qrcode(0, 'M'); q.addData(url); q.make();
     $('#qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
@@ -461,6 +521,14 @@ function bindSettings() {
   $('#btnDim').onclick = () => { $('#dim').hidden = false; };
   $('#dim').onclick = () => { $('#dim').hidden = true; };
   $('#btnCopyTopic').onclick = () => navigator.clipboard?.writeText(topicOf(room)).then(() => $('#btnCopyTopic').textContent = '복사됨');
+  if (S.ice) $('#iceText').value = S.ice.map(x => JSON.stringify(x)).join(',\n');
+  const applyIce = ice => { S.ice = ice; saveS(); renderPairing(); try { peer.destroy(); } catch {} links.clear(); updateViewers(); startPeer(); };
+  $('#btnIceSave').onclick = () => {
+    const ice = parseIce($('#iceText').value);
+    if (!hasTurn(ice)) { alert('turn: 으로 시작하는 주소를 찾지 못했어요. TURN 서비스에서 받은 iceServers 코드를 그대로 붙여 넣어 주세요.'); return; }
+    applyIce(ice); alert('저장했어요. 가족 폰에서 QR을 다시 찍어 주세요.');
+  };
+  $('#btnIceClear').onclick = () => { $('#iceText').value = ''; applyIce(null); };
   $('#btnNewRoom').onclick = () => {
     if (!confirm('연결 코드를 새로 만들까요? 가족 폰에서 QR을 다시 찍고, ntfy 주제도 다시 구독해야 해요.')) return;
     store.set('room', randCode()); location.reload();
@@ -471,6 +539,10 @@ function bindSettings() {
 function startViewer(room) {
   mode = 'viewer';
   store.set('viewerRoom', room);
+  const hashIce = new URLSearchParams(location.hash.slice(1)).get('ice');
+  let ice = hashIce ? unpackIce(hashIce) : null;
+  if (ice) store.set('viewerIce:' + room, ice); else ice = store.get('viewerIce:' + room, null);
+  const turnOn = hasTurn(ice);
   show('viewer');
   const v = $('#liveVideo');
   let peer, conn, retryT, call;
@@ -489,12 +561,34 @@ function startViewer(room) {
     setPill('#vStatus', '연결 중…');
     const c = peer.connect(camPeerId(room), { reliable: true });
     conn = c;
-    c.on('open', () => setPill('#vStatus', '● 실시간', 'ok'));
+    c.on('open', () => setPill('#vStatus', '● 연결됨 · 영상 기다리는 중', 'ok'));
+    watchIce(() => c.peerConnection, c);
     c.on('data', onData);
     c.on('close', () => { if (conn === c) { setPill('#vStatus', '연결 끊김 · 다시 연결 중', 'warn'); scheduleRetry(); } });
     c.on('error', () => { if (conn === c) scheduleRetry(); });
-    // 영상이 15초 안에 안 오면 다시 시도
-    setTimeout(() => { if (conn === c && !v.srcObject) scheduleRetry(0); }, 15000);
+    // 20초가 지나도 연결이 안 되면 원인 안내, 30초면 다시 시도
+    setTimeout(() => {
+      if (conn === c && !c.open) setPill('#vStatus', turnOn
+        ? '연결이 오래 걸려요 · 중계 서버 설정을 확인해 주세요'
+        : '직접 연결이 막힌 것 같아요 · 모바일 데이터라면 카메라 화면에서 중계 서버(TURN)를 설정해 주세요', 'warn');
+    }, 20000);
+    setTimeout(() => { if (conn === c && !v.srcObject) scheduleRetry(0); }, 30000);
+  }
+  function watchIce(getPc, c) {
+    let n = 0;
+    const t = setInterval(() => {
+      const pc = getPc();
+      if (!pc && ++n < 50) return;
+      clearInterval(t); if (!pc) return;
+      pc.addEventListener('iceconnectionstatechange', () => {
+        if (conn !== c) return;
+        const st = pc.iceConnectionState;
+        if (st === 'checking') setPill('#vStatus', '연결 경로 찾는 중…');
+        else if (st === 'failed') setPill('#vStatus', turnOn
+          ? '연결 실패 · 다시 시도 중'
+          : '직접 연결이 막혔어요 · 카메라 화면에서 중계 서버(TURN)를 설정해 주세요', 'warn');
+      });
+    }, 100);
   }
   function onData(msg) {
     if (msg?.t !== 'event') return;
@@ -502,13 +596,17 @@ function startViewer(room) {
     if (msg.notified) addLog('#vLog', LABEL[msg.type], msg.at);
   }
 
-  peer = new Peer(PEER_OPTS);
+  peer = new Peer(peerOpts(ice));
   peer.on('open', connect);
   peer.on('call', c => {
     try { call?.close(); } catch {}
     call = c;
     c.answer();                                   // 보기만 하므로 내 영상은 보내지 않음
-    c.on('stream', s => { v.srcObject = s; v.play().catch(() => {}); });
+    c.on('stream', s => {
+      v.srcObject = s; v.play().catch(() => {});
+      setPill('#vStatus', '● 실시간', 'ok');
+      setTimeout(async () => { const r = c.peerConnection && await routeType(c.peerConnection); if (r && call === c) setPill('#vStatus', '● 실시간 · ' + r, 'ok'); }, 1500);
+    });
     c.on('close', () => { if (call === c) { v.srcObject = null; scheduleRetry(2000); } });
   });
   peer.on('error', err => {
