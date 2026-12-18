@@ -58,7 +58,20 @@
   #dim { position:fixed; inset:0; background:#000; z-index:50; display:flex; align-items:flex-end; justify-content:center;
     color:#333; font-size:13px; padding-bottom:30px; }
   #liveWrap { position:relative; }
-  #tapAudio { position:absolute; right:12px; bottom:12px; background:rgba(0,0,0,.65); }
+  .vctl { position:absolute; right:12px; bottom:12px; display:flex; gap:6px; }
+  .vctl button { background:rgba(0,0,0,.65); }
+  .seg { display:flex; background:#0d0f12; border-radius:10px; padding:3px; gap:3px; }
+  .seg button { flex:1; font-size:14px; padding:8px 4px; border-radius:8px; background:transparent; color:var(--sub); }
+  .seg button.on { background:var(--line); color:var(--text); font-weight:700; }
+  /* 전체화면: 브라우저 전체화면(지원 시) 또는 화면 꽉 채우기(아이폰) */
+  #liveWrap.full, #liveWrap:fullscreen, #liveWrap:-webkit-full-screen {
+    position:fixed; inset:0; z-index:100; margin:0; padding:0; border-radius:0; background:#000;
+    display:flex; align-items:center; justify-content:center; width:100vw; height:100vh; height:100dvh; }
+  #liveWrap.full video, #liveWrap:fullscreen video, #liveWrap:-webkit-full-screen video {
+    width:100%; height:100%; object-fit:contain; border-radius:0; }
+  #liveWrap.full .vctl, #liveWrap:fullscreen .vctl { bottom:max(16px, env(safe-area-inset-bottom)); right:max(16px, env(safe-area-inset-right)); }
+  #liveWrap.full .badge, #liveWrap:fullscreen .badge { top:max(16px, env(safe-area-inset-top)); left:max(16px, env(safe-area-inset-left)); }
+  body.noscroll { overflow:hidden; }
 </style>
 </head>
 <body>
@@ -175,7 +188,17 @@
   <div id="liveWrap" class="card" style="padding:8px">
     <video id="liveVideo" autoplay muted playsinline></video>
     <div class="badge" id="vBadge"></div>
-    <button class="small" id="tapAudio">🔇 소리 켜기</button>
+    <div class="vctl">
+      <button class="small" id="tapAudio">🔇 소리 켜기</button>
+      <button class="small" id="btnFull" title="전체화면">⛶ 전체화면</button>
+    </div>
+  </div>
+  <div class="card">
+    <div class="row" style="margin-bottom:10px"><h2 class="grow" style="margin:0">화질</h2><span id="resInfo" style="font-size:13px;color:var(--sub)"></span></div>
+    <div class="seg" id="qualitySeg">
+      <button data-q="auto">자동</button><button data-q="high">높음</button><button data-q="mid">보통</button><button data-q="low">낮음</button>
+    </div>
+    <p style="font-size:13px">모바일 데이터에서는 <b>보통</b>이나 <b>낮음</b>이 끊김이 적고 데이터도 덜 써요. 감지 기능에는 영향이 없어요.</p>
   </div>
   <div class="card">
     <h2>최근 감지</h2>
@@ -450,6 +473,30 @@ function dropLink(conn) {
   if (links.delete(conn)) { try { call?.close(); } catch {} try { conn.close(); } catch {} updateViewers(); }
 }
 
+/* 보는 사람마다 따로 화질 조절 (카메라 촬영·감지 화질은 그대로) */
+const QUALITY = {
+  auto: null,                                                  // 네트워크에 맞춰 브라우저가 자동 조절
+  high: { h: 720, bps: 1_500_000, fps: 24 },
+  mid:  { h: 480, bps: 600_000,  fps: 15 },
+  low:  { h: 240, bps: 200_000,  fps: 10 },
+};
+async function applyQuality(conn, tries = 0) {
+  const call = links.get(conn), pc = call?.peerConnection;
+  const sender = pc?.getSenders().find(x => x.track?.kind === 'video');
+  const params = sender?.getParameters();
+  if (!params?.encodings?.length) {                            // 연결이 아직 덜 됐으면 잠시 뒤 다시
+    if (tries < 20 && links.has(conn)) setTimeout(() => applyQuality(conn, tries + 1), 500);
+    return;
+  }
+  const q = QUALITY[conn._quality] || null;
+  const st = sender.track.getSettings?.() || {};
+  const short = Math.min(st.width || 1280, st.height || 720);  // 세로 화면도 고려해 짧은 변 기준
+  const enc = params.encodings[0];
+  if (q) { enc.maxBitrate = q.bps; enc.scaleResolutionDownBy = Math.max(1, short / q.h); enc.maxFramerate = q.fps; }
+  else { delete enc.maxBitrate; enc.scaleResolutionDownBy = 1; delete enc.maxFramerate; }
+  try { await sender.setParameters(params); } catch (e) { console.warn('화질 변경 실패', e); }
+}
+
 function startPeer() {
   peer = new Peer(camPeerId(room), peerOpts(S.ice));
   peer.on('open', () => setPill('#camStatus', '● 동작 중', 'ok'));
@@ -461,6 +508,10 @@ function startPeer() {
       call.on('close', () => dropLink(conn));
       call.on('error', () => dropLink(conn));
       conn.send({ t: 'hello' });
+      if (conn._quality) applyQuality(conn);
+    });
+    conn.on('data', msg => {
+      if (msg?.t === 'quality' && msg.q in QUALITY) { conn._quality = msg.q; applyQuality(conn); }
     });
     conn.on('close', () => dropLink(conn));
     conn.on('error', () => dropLink(conn));
@@ -552,6 +603,38 @@ function startViewer(room) {
     $('#tapAudio').textContent = v.muted ? '🔇 소리 켜기' : '🔊 소리 끄기';
   };
 
+  // 화질 선택: 이 폰에만 적용되고 다음에도 기억함
+  let quality = store.get('quality', 'auto');
+  const paintSeg = () => document.querySelectorAll('#qualitySeg button').forEach(b => b.classList.toggle('on', b.dataset.q === quality));
+  const sendQuality = () => { if (conn?.open) conn.send({ t: 'quality', q: quality }); };
+  document.querySelectorAll('#qualitySeg button').forEach(b => b.onclick = () => { quality = b.dataset.q; store.set('quality', quality); paintSeg(); sendQuality(); });
+  paintSeg();
+  const showRes = () => { if (v.videoWidth) $('#resInfo').textContent = `현재 ${v.videoWidth}×${v.videoHeight}`; };
+  v.addEventListener('resize', showRes); v.addEventListener('loadedmetadata', showRes);
+
+  // 전체화면: 지원하면 브라우저 전체화면, 아이폰처럼 안 되면 화면 꽉 채우기
+  const wrap = $('#liveWrap');
+  const nativeFs = () => document.fullscreenElement || document.webkitFullscreenElement;
+  const isFull = () => !!nativeFs() || wrap.classList.contains('full');
+  const paintFull = () => { $('#btnFull').textContent = isFull() ? '✕ 닫기' : '⛶ 전체화면'; document.body.classList.toggle('noscroll', isFull()); };
+  async function toggleFull() {
+    if (isFull()) {
+      if (nativeFs()) await (document.exitFullscreen || document.webkitExitFullscreen).call(document).catch?.(() => {});
+      wrap.classList.remove('full');
+    } else {
+      const req = wrap.requestFullscreen || wrap.webkitRequestFullscreen;
+      let ok = false;
+      if (req) { try { await req.call(wrap); ok = true; } catch {} }
+      if (!ok) wrap.classList.add('full');
+      try { await screen.orientation?.lock?.('landscape'); } catch {}   // 지원하는 기기(안드로이드)만 가로로 고정
+    }
+    paintFull();
+  }
+  $('#btnFull').onclick = toggleFull;
+  v.addEventListener('dblclick', toggleFull);
+  document.addEventListener('fullscreenchange', paintFull);
+  document.addEventListener('webkitfullscreenchange', paintFull);
+
   function scheduleRetry(ms = 5000) { clearTimeout(retryT); retryT = setTimeout(connect, ms); }
   function connect() {
     clearTimeout(retryT);
@@ -561,7 +644,7 @@ function startViewer(room) {
     setPill('#vStatus', '연결 중…');
     const c = peer.connect(camPeerId(room), { reliable: true });
     conn = c;
-    c.on('open', () => setPill('#vStatus', '● 연결됨 · 영상 기다리는 중', 'ok'));
+    c.on('open', () => { setPill('#vStatus', '● 연결됨 · 영상 기다리는 중', 'ok'); if (quality !== 'auto') c.send({ t: 'quality', q: quality }); });
     watchIce(() => c.peerConnection, c);
     c.on('data', onData);
     c.on('close', () => { if (conn === c) { setPill('#vStatus', '연결 끊김 · 다시 연결 중', 'warn'); scheduleRetry(); } });
