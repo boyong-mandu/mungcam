@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="멍캠">
+<meta name="apple-mobile-web-app-title" content="멍구캠">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#14161a">
-<title>멍캠</title>
+<title>멍구캠</title>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <style>
@@ -73,6 +73,14 @@
   #liveWrap.full .vctl, #liveWrap:fullscreen .vctl { bottom:max(16px, env(safe-area-inset-bottom)); right:max(16px, env(safe-area-inset-right)); }
   #liveWrap.full .badge, #liveWrap:fullscreen .badge { top:max(16px, env(safe-area-inset-top)); left:max(16px, env(safe-area-inset-left)); }
   body.noscroll { overflow:hidden; }
+  #lightScreen { position:fixed; inset:0; background:#fff; z-index:60; display:flex; align-items:flex-end; justify-content:center;
+    color:#bbb; font-size:13px; padding-bottom:30px; }
+  .ctl { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .ctl button { font-size:15px; padding:14px 8px; }
+  .ctl button.on { background:var(--accent); color:#1a1200; font-weight:700; }
+  #btnTalk { grid-column:1 / -1; font-size:17px; padding:16px; }
+  #btnTalk.on { background:var(--warn); color:#fff; }
+  .talkBadge { position:absolute; top:12px; right:12px; padding:6px 12px; border-radius:99px; background:rgba(255,69,58,.85); font-weight:700; }
   #vConn { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); padding:10px 16px; border-radius:12px;
     background:rgba(0,0,0,.7); font-weight:600; font-size:15px; pointer-events:none; white-space:nowrap; }
 </style>
@@ -82,7 +90,7 @@
 <!-- 시작 화면 -->
 <section id="home" class="screen wrap" hidden>
   <div style="padding:28px 0 12px">
-    <h1>🐶 멍캠</h1>
+    <h1>🐶 멍구캠</h1>
     <p>집에 있는 아이패드나 노트북을 반려견 홈캠으로 써요.</p>
   </div>
   <div class="card">
@@ -104,7 +112,7 @@
 <!-- 카메라 모드 -->
 <section id="camera" class="screen wrap" hidden>
   <div class="row" style="margin-bottom:12px">
-    <h1 class="grow" style="font-size:22px">🐶 멍캠 · 카메라</h1>
+    <h1 class="grow" style="font-size:22px">🐶 멍구캠 · 카메라</h1>
     <span class="pill" id="camStatus">준비 중</span>
   </div>
   <div class="grid">
@@ -112,6 +120,7 @@
       <div class="vbox card" style="padding:8px">
         <video id="camVideo" autoplay muted playsinline></video>
         <div class="badge" id="camBadge"></div>
+        <div class="talkBadge" id="camTalk" hidden>🗣 가족 목소리 재생 중</div>
       </div>
       <div class="card">
         <div class="row"><span class="grow">움직임</span><span class="pill" id="viewerCount">보는 사람 0명</span></div>
@@ -181,12 +190,14 @@
     </div>
   </div>
   <div id="dim" hidden>화면을 탭하면 다시 켜져요 · 감지는 계속 동작 중</div>
+  <div id="lightScreen" hidden>가족이 화면 조명을 켰어요 · 탭하면 꺼져요</div>
+  <audio id="talkAudio" autoplay playsinline></audio>
 </section>
 
 <!-- 보기 모드 -->
 <section id="viewer" class="screen wrap" hidden>
   <div class="row" style="margin-bottom:12px">
-    <h1 class="grow" style="font-size:22px">🐶 멍캠</h1>
+    <h1 class="grow" style="font-size:22px">🐶 멍구캠</h1>
     <span class="pill" id="vStatus">연결 중…</span>
   </div>
   <div id="liveWrap" class="card" style="padding:8px">
@@ -204,6 +215,15 @@
       <button data-q="auto">자동</button><button data-q="high">높음</button><button data-q="mid">보통</button><button data-q="low">낮음</button>
     </div>
     <p style="font-size:13px">모바일 데이터에서는 <b>보통</b>이나 <b>낮음</b>이 끊김이 적고 데이터도 덜 써요. 감지 기능에는 영향이 없어요.</p>
+  </div>
+  <div class="card">
+    <h2>카메라 쪽 제어</h2>
+    <div class="ctl">
+      <button id="btnTalk">🎙 말하기</button>
+      <button id="btnTorch" hidden>🔦 플래시</button>
+      <button id="btnLight">💡 화면 조명</button>
+    </div>
+    <p style="font-size:13px" id="ctlHelp">말하기를 누르면 내 목소리가 카메라 기기 스피커로 나가요. 끝나면 한 번 더 누르세요. 말하는 동안에는 카메라 소리가 잠시 꺼져요.<br>화면 조명은 카메라 기기 화면을 하얗게 밝혀요. 플래시 버튼은 플래시를 켤 수 있는 기기에서만 나와요.</p>
   </div>
   <div class="card">
     <div class="row"><h2 class="grow" style="margin:0">소리 크기</h2><span id="volV" style="font-size:14px;color:var(--sub)"></span></div>
@@ -422,6 +442,8 @@ async function restartMedia() {
     attachStream();
     setupAudio();
     refreshCameraList();
+    if (remote.torch) await setTorch(true);
+    sendCaps();
     for (const call of links.values()) {
       const pc = call?.peerConnection; if (!pc) continue;
       for (const tr of pc.getTransceivers()) {
@@ -518,6 +540,7 @@ function soundTick() {
     if (dur >= 60 && dur <= 1500) bursts.push(now);  // 너무 긴 소리(청소기, TV)는 제외
   }
   bursts = bursts.filter(t => now - t < 5000);
+  if (talkMuting()) bursts = [];
   if (bursts.length >= 2) { bursts = []; if (S.soundOn) trigger('sound'); }
   $('#soundBar').style.width = Math.max(0, Math.min(1, (db + 80) / 70)) * 100 + '%';
   $('#soundThr').style.left = Math.max(0, Math.min(1, (thr + 80) / 70)) * 100 + '%';
@@ -547,7 +570,7 @@ function snapshot() {
 async function sendNtfy(type, test = false) {
   const msg = test ? '테스트 알림이에요. 눌러서 실시간 보기'
     : type === 'motion' ? '반려견이 움직이고 있어요. 눌러서 실시간 보기' : '반려견이 짖고 있어요. 눌러서 실시간 보기';
-  const qs = new URLSearchParams({ title: test ? '🔔 멍캠 테스트' : LABEL[type], message: msg,
+  const qs = new URLSearchParams({ title: test ? '🔔 멍구캠 테스트' : LABEL[type], message: msg,
     click: viewerUrl(room), priority: type === 'sound' ? '4' : '3' });
   const url = `${NTFY}/${topicOf(room)}`;
   try {
@@ -593,6 +616,50 @@ async function applyQuality(conn, tries = 0) {
   try { await sender.setParameters(params); } catch (e) { console.warn('화질 변경 실패', e); }
 }
 
+/* 원격 제어: 플래시(지원 기기만), 화면 조명, 가족 목소리 재생 */
+const remote = { torch: false, light: false };
+function torchSupported() {
+  const t = stream?.getVideoTracks()[0];
+  try { return !!t?.getCapabilities?.().torch; } catch { return false; }
+}
+async function setTorch(on) {
+  remote.torch = !!on;
+  const t = stream?.getVideoTracks()[0];
+  if (!t || !torchSupported()) { remote.torch = false; return; }
+  try { await t.applyConstraints({ advanced: [{ torch: remote.torch }] }); }
+  catch { remote.torch = false; }
+}
+function setLight(on) { remote.light = !!on; $('#lightScreen').hidden = !remote.light; }
+const capsMsg = () => ({ t: 'caps', torch: torchSupported(), torchOn: remote.torch, lightOn: remote.light });
+const sendCaps = () => broadcast(capsMsg());
+
+let talkFrom = null, talkEndAt = 0, talkNode = null;
+function playTalk(conn, s) {
+  stopTalk();
+  talkFrom = conn;
+  const a = $('#talkAudio');
+  a.srcObject = s; a.muted = false; a.volume = 1;
+  a.play().catch(() => {
+    // 자동 재생이 막히면 Web Audio로 재생
+    try {
+      const src = actx.createMediaStreamSource(s), g = actx.createGain(); g.gain.value = 1.5;
+      src.connect(g); g.connect(actx.destination); talkNode = { src, g };
+      a.muted = true; a.play().catch(() => {});
+    } catch {}
+  });
+  $('#camTalk').hidden = false;
+}
+function stopTalk(conn) {
+  if (conn && talkFrom !== conn) return;
+  if (talkFrom) talkEndAt = performance.now();
+  talkFrom = null;
+  const a = $('#talkAudio'); a.srcObject = null;
+  if (talkNode) { try { talkNode.src.disconnect(); talkNode.g.disconnect(); } catch {} talkNode = null; }
+  $('#camTalk').hidden = true;
+}
+// 가족 목소리가 카메라 마이크로 다시 들어가서 짖음으로 잘못 감지되지 않게, 재생 중과 끝난 뒤 2초는 소리 감지를 쉼
+const talkMuting = () => !!talkFrom || performance.now() - talkEndAt < 2000;
+
 function startPeer() {
   peer = new Peer(camPeerId(room), peerOpts(S.ice));
   peer.on('open', () => setPill('#camStatus', '● 동작 중', 'ok'));
@@ -606,6 +673,7 @@ function startPeer() {
       call.on('close', () => dropLink(conn));
       call.on('error', () => dropLink(conn));
       conn.send({ t: 'hello' });
+      conn.send(capsMsg());
       if (conn._quality) applyQuality(conn);
     });
     conn.on('data', msg => {
@@ -615,9 +683,21 @@ function startPeer() {
         const a = listenAudio.get(conn);
         if (a) a.gain.gain.setTargetAtTime(conn._volume, actx.currentTime, 0.05);
       }
+      if (msg?.t === 'torch') setTorch(msg.on).then(sendCaps);
+      if (msg?.t === 'light') { setLight(msg.on); sendCaps(); }
+      if (msg?.t === 'talk' && !msg.on) stopTalk(conn);
     });
-    conn.on('close', () => dropLink(conn));
+    conn.on('close', () => { stopTalk(conn); dropLink(conn); });
     conn.on('error', () => dropLink(conn));
+  });
+  // 보는 사람이 '말하기'를 누르면 목소리 통화가 들어옴
+  peer.on('call', c => {
+    if (c.metadata?.type !== 'talk') { try { c.close(); } catch {} return; }
+    const conn = [...links.keys()].find(k => k.peer === c.peer) || c.peer;
+    c.answer();                                     // 받기만 함
+    c.on('stream', s => playTalk(conn, s));
+    c.on('close', () => stopTalk(conn));
+    c.on('error', () => stopTalk(conn));
   });
   peer.on('disconnected', () => {
     setPill('#camStatus', '서버 재연결 중…', 'warn');
@@ -683,6 +763,7 @@ function bindSettings() {
   $('#btnTest').onclick = () => sendNtfy('motion', true);
   $('#btnDim').onclick = () => { $('#dim').hidden = false; };
   $('#dim').onclick = () => { $('#dim').hidden = true; };
+  $('#lightScreen').onclick = () => { setLight(false); sendCaps(); };
   $('#btnCopyTopic').onclick = () => navigator.clipboard?.writeText(topicOf(room)).then(() => $('#btnCopyTopic').textContent = '복사됨');
   if (S.ice) $('#iceText').value = S.ice.map(x => JSON.stringify(x)).join(',\n');
   const applyIce = ice => { S.ice = ice; saveS(); renderPairing(); try { peer.destroy(); } catch {} links.clear(); updateViewers(); startPeer(); };
@@ -841,6 +922,7 @@ function startViewer(room) {
   // 지금 연결을 버리고 처음부터 다시 연결 (네트워크가 바뀌면 중계 서버 연결도 죽어 있으니 새로 만듦)
   function reconnectNow(reason) {
     reconnecting = true;
+    stopTalkV();
     if (reason) { setPill('#vStatus', reason, 'warn'); setOverlay('🔄 ' + reason); }
     const oldConn = conn, oldCall = call;
     conn = null; call = null; gotStream = false; lastMsg = Date.now();
@@ -875,9 +957,49 @@ function startViewer(room) {
     }, 100);
   }
 
+  /* 카메라 쪽 제어: 플래시, 화면 조명, 말하기 */
+  let camCaps = { torch: false, torchOn: false, lightOn: false };
+  const paintCtl = () => {
+    $('#btnTorch').hidden = !camCaps.torch;
+    $('#btnTorch').classList.toggle('on', !!camCaps.torchOn);
+    $('#btnTorch').textContent = camCaps.torchOn ? '🔦 플래시 끄기' : '🔦 플래시';
+    $('#btnLight').classList.toggle('on', !!camCaps.lightOn);
+    $('#btnLight').textContent = camCaps.lightOn ? '💡 화면 조명 끄기' : '💡 화면 조명';
+  };
+  paintCtl();
+  $('#btnTorch').onclick = () => { if (conn?.open) conn.send({ t: 'torch', on: !camCaps.torchOn }); };
+  $('#btnLight').onclick = () => { if (conn?.open) conn.send({ t: 'light', on: !camCaps.lightOn }); };
+
+  let talkStream = null, talkCall = null, mutedBeforeTalk = true;
+  async function startTalk() {
+    if (!conn?.open || !peer?.open) { alert('카메라와 연결된 뒤에 눌러 주세요.'); return; }
+    try {
+      talkStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    } catch (e) {
+      alert('마이크를 쓸 수 없어요. 브라우저와 폰 설정에서 마이크 권한을 허용해 주세요.\n' + (e?.name || ''));
+      return;
+    }
+    // 내 목소리가 카메라를 거쳐 다시 들리지 않도록 말하는 동안 카메라 소리를 끔
+    mutedBeforeTalk = v.muted; v.muted = true;
+    talkCall = peer.call(camPeerId(room), talkStream, { metadata: { type: 'talk' } });
+    $('#btnTalk').classList.add('on'); $('#btnTalk').textContent = '🔴 말하는 중… (누르면 끝)';
+  }
+  function stopTalkV() {
+    if (!talkStream && !talkCall) return;
+    try { if (conn?.open) conn.send({ t: 'talk', on: false }); } catch {}
+    try { talkCall?.close(); } catch {}
+    talkStream?.getTracks().forEach(t => t.stop());
+    talkStream = null; talkCall = null;
+    v.muted = mutedBeforeTalk; v.play().catch(() => {});
+    $('#tapAudio').textContent = v.muted ? '🔇 소리 켜기' : '🔊 소리 끄기';
+    $('#btnTalk').classList.remove('on'); $('#btnTalk').textContent = '🎙 말하기';
+  }
+  $('#btnTalk').onclick = () => talkStream ? stopTalkV() : startTalk();
+
   function onData(msg) {
     lastMsg = Date.now();
     if (msg?.t === 'hb') { hbSeen = true; return; }
+    if (msg?.t === 'caps') { camCaps = msg; paintCtl(); return; }
     if (msg?.t !== 'event') return;
     flashBadge('#vBadge', LABEL[msg.type]);
     if (msg.notified) addLog('#vLog', LABEL[msg.type], msg.at);
