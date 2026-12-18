@@ -6,6 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="멍캠">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#14161a">
 <title>멍캠</title>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
@@ -72,6 +73,8 @@
   #liveWrap.full .vctl, #liveWrap:fullscreen .vctl { bottom:max(16px, env(safe-area-inset-bottom)); right:max(16px, env(safe-area-inset-right)); }
   #liveWrap.full .badge, #liveWrap:fullscreen .badge { top:max(16px, env(safe-area-inset-top)); left:max(16px, env(safe-area-inset-left)); }
   body.noscroll { overflow:hidden; }
+  #vConn { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); padding:10px 16px; border-radius:12px;
+    background:rgba(0,0,0,.7); font-weight:600; font-size:15px; pointer-events:none; white-space:nowrap; }
 </style>
 </head>
 <body>
@@ -189,6 +192,7 @@
   <div id="liveWrap" class="card" style="padding:8px">
     <video id="liveVideo" autoplay muted playsinline></video>
     <div class="badge" id="vBadge"></div>
+    <div id="vConn" hidden></div>
     <div class="vctl">
       <button class="small" id="tapAudio">🔇 소리 켜기</button>
       <button class="small" id="btnFull" title="전체화면">⛶ 전체화면</button>
@@ -557,6 +561,7 @@ async function sendNtfy(type, test = false) {
 }
 
 function broadcast(msg) { for (const c of links.keys()) if (c.open) { try { c.send(msg); } catch {} } }
+setInterval(() => { if (mode === 'camera') broadcast({ t: 'hb' }); }, 2000);   // 보는 쪽이 끊김을 빨리 알아채도록 2초마다 신호
 function updateViewers() { $('#viewerCount').textContent = `보는 사람 ${links.size}명`; }
 function dropLink(conn) {
   const call = links.get(conn);
@@ -730,37 +735,99 @@ function startViewer(room) {
   const nativeFs = () => document.fullscreenElement || document.webkitFullscreenElement;
   const isFull = () => !!nativeFs() || wrap.classList.contains('full');
   const paintFull = () => { $('#btnFull').textContent = isFull() ? '✕ 닫기' : '⛶ 전체화면'; document.body.classList.toggle('noscroll', isFull()); };
-  async function toggleFull() {
+  // 아이폰 Safari는 웹페이지 전체화면을 막아 두어서, 영상만 아이폰 기본 플레이어로 전체화면 재생
+  // (홈 화면에 추가한 앱에서는 주소창이 없으니 화면 꽉 채우기를 그대로 씀)
+  const elemFsOK = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+  const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  function toggleFull() {                       // 사용자 탭 안에서 바로 호출돼야 해서 await를 쓰지 않음
     if (isFull()) {
-      if (nativeFs()) await (document.exitFullscreen || document.webkitExitFullscreen).call(document).catch?.(() => {});
+      if (nativeFs()) { try { const r = (document.exitFullscreen || document.webkitExitFullscreen).call(document); r?.catch?.(() => {}); } catch {} }
       wrap.classList.remove('full');
-    } else {
-      const req = wrap.requestFullscreen || wrap.webkitRequestFullscreen;
-      let ok = false;
-      if (req) { try { await req.call(wrap); ok = true; } catch {} }
-      if (!ok) wrap.classList.add('full');
-      try { await screen.orientation?.lock?.('landscape'); } catch {}   // 지원하는 기기(안드로이드)만 가로로 고정
+      paintFull(); return;
     }
+    if (!elemFsOK && !standalone && typeof v.webkitEnterFullscreen === 'function' && v.readyState >= 1) {
+      try { v.webkitEnterFullscreen(); return; } catch {}
+    }
+    const req = elemFsOK && (wrap.requestFullscreen || wrap.webkitRequestFullscreen);
+    if (req) {
+      try {
+        const r = req.call(wrap);
+        r?.catch?.(() => { wrap.classList.add('full'); paintFull(); });
+      } catch { wrap.classList.add('full'); }
+    } else wrap.classList.add('full');
+    try { screen.orientation?.lock?.('landscape')?.catch?.(() => {}); } catch {}   // 지원하는 기기(안드로이드)만 가로 고정
     paintFull();
   }
+  // 아이폰 기본 플레이어 전체화면에서 나오면 영상이 멈출 수 있어서 다시 재생
+  v.addEventListener('webkitendfullscreen', () => v.play().catch(() => {}));
   $('#btnFull').onclick = toggleFull;
   v.addEventListener('dblclick', toggleFull);
   document.addEventListener('fullscreenchange', paintFull);
   document.addEventListener('webkitfullscreenchange', paintFull);
 
+  /* ── 연결 관리 ──
+     네트워크가 바뀌면(와이파이 → 데이터 등) 기존 연결 경로가 말없이 죽는다.
+     카메라가 2초마다 보내는 신호(hb)가 7초 넘게 안 오거나, 연결 상태가 끊김으로 바뀌면 처음부터 다시 연결한다.
+     다시 연결하는 동안에는 마지막 화면을 그대로 둔다. */
+  let gotStream = false, lastMsg = Date.now(), hbSeen = false, rebuildT, reconnecting = false;
+  const overlay = $('#vConn');
+  const setOverlay = text => { overlay.textContent = text || ''; overlay.hidden = !text; };
+
   function scheduleRetry(ms = 5000) { clearTimeout(retryT); retryT = setTimeout(connect, ms); }
+
+  function makePeer() {
+    try { peer?.destroy(); } catch {}
+    const p = peer = new Peer(peerOpts(ice));
+    p.on('open', () => { if (peer === p) connect(); });
+    p.on('call', c => {
+      if (peer !== p) return;
+      try { call?.close(); } catch {}
+      call = c;
+      c.answer();                                   // 보기만 하므로 내 영상은 보내지 않음
+      watchIce(() => c.peerConnection, c, 'media');
+      c.on('stream', s => {
+        if (call !== c) return;
+        gotStream = true; reconnecting = false; lastMsg = Date.now();
+        v.srcObject = s; v.play().catch(() => {});
+        setOverlay(null);
+        setPill('#vStatus', '● 실시간', 'ok');
+        setTimeout(async () => { const r = c.peerConnection && await routeType(c.peerConnection); if (r && call === c) setPill('#vStatus', '● 실시간 · ' + r, 'ok'); }, 1500);
+      });
+      c.on('close', () => { if (call === c) { gotStream = false; scheduleRetry(2000); } });
+    });
+    p.on('error', err => {
+      if (peer !== p) return;
+      if (err.type === 'peer-unavailable') { setPill('#vStatus', '카메라 기기가 꺼져 있어요 · 다시 시도 중', 'warn'); scheduleRetry(8000); }
+      else if (['network', 'server-error', 'socket-error', 'socket-closed', 'disconnected'].includes(err.type)) { setPill('#vStatus', '네트워크 문제 · 다시 시도 중', 'warn'); scheduleRetry(3000); }
+    });
+    p.on('disconnected', () => { if (peer === p) scheduleRetry(2000); });
+  }
+
   function connect() {
     clearTimeout(retryT);
-    if (!peer || peer.destroyed) return;
-    if (peer.disconnected) { peer.reconnect(); return; }   // 'open'이 다시 오면 connect가 호출됨
+    if (!peer || peer.destroyed) { makePeer(); return; }
+    if (peer.disconnected || !peer.open) {
+      // 중계 서버와의 연결이 끊겼으면 다시 붙고, 8초 안에 안 되면 새로 만든다
+      if (peer.disconnected) { try { peer.reconnect(); } catch {} }
+      clearTimeout(rebuildT);
+      rebuildT = setTimeout(() => { if (!peer.open) makePeer(); }, 8000);
+      return;
+    }
+    clearTimeout(rebuildT);
     try { conn?.close(); } catch {}
-    setPill('#vStatus', '연결 중…');
+    if (!reconnecting) setPill('#vStatus', '연결 중…');
+    gotStream = false; lastMsg = Date.now();
     const c = peer.connect(camPeerId(room), { reliable: true });
     conn = c;
-    c.on('open', () => { setPill('#vStatus', '● 연결됨 · 영상 기다리는 중', 'ok'); if (quality !== 'auto') c.send({ t: 'quality', q: quality }); c.send({ t: 'volume', v: volume }); });
-    watchIce(() => c.peerConnection, c);
+    c.on('open', () => {
+      lastMsg = Date.now();
+      if (!reconnecting) setPill('#vStatus', '● 연결됨 · 영상 기다리는 중', 'ok');
+      if (quality !== 'auto') c.send({ t: 'quality', q: quality });
+      c.send({ t: 'volume', v: volume });
+    });
+    watchIce(() => c.peerConnection, c, 'data');
     c.on('data', onData);
-    c.on('close', () => { if (conn === c) { setPill('#vStatus', '연결 끊김 · 다시 연결 중', 'warn'); scheduleRetry(); } });
+    c.on('close', () => { if (conn === c) { setPill('#vStatus', '연결 끊김 · 다시 연결 중', 'warn'); scheduleRetry(2000); } });
     c.on('error', () => { if (conn === c) scheduleRetry(); });
     // 20초가 지나도 연결이 안 되면 원인 안내, 30초면 다시 시도
     setTimeout(() => {
@@ -768,53 +835,73 @@ function startViewer(room) {
         ? '연결이 오래 걸려요 · 중계 서버 설정을 확인해 주세요'
         : '직접 연결이 막힌 것 같아요 · 모바일 데이터라면 카메라 화면에서 중계 서버(TURN)를 설정해 주세요', 'warn');
     }, 20000);
-    setTimeout(() => { if (conn === c && !v.srcObject) scheduleRetry(0); }, 30000);
+    setTimeout(() => { if (conn === c && !gotStream) reconnectNow(); }, 30000);
   }
-  function watchIce(getPc, c) {
+
+  // 지금 연결을 버리고 처음부터 다시 연결 (네트워크가 바뀌면 중계 서버 연결도 죽어 있으니 새로 만듦)
+  function reconnectNow(reason) {
+    reconnecting = true;
+    if (reason) { setPill('#vStatus', reason, 'warn'); setOverlay('🔄 ' + reason); }
+    const oldConn = conn, oldCall = call;
+    conn = null; call = null; gotStream = false; lastMsg = Date.now();
+    try { oldCall?.close(); } catch {}
+    try { oldConn?.close(); } catch {}
+    makePeer();
+  }
+
+  function watchIce(getPc, c, kind) {
     let n = 0;
     const t = setInterval(() => {
       const pc = getPc();
       if (!pc && ++n < 50) return;
       clearInterval(t); if (!pc) return;
+      let discT;
       pc.addEventListener('iceconnectionstatechange', () => {
-        if (conn !== c) return;
+        const mine = kind === 'media' ? call === c : conn === c;
+        if (!mine) return;
         const st = pc.iceConnectionState;
-        if (st === 'checking') setPill('#vStatus', '연결 경로 찾는 중…');
-        else if (st === 'failed') setPill('#vStatus', turnOn
-          ? '연결 실패 · 다시 시도 중'
-          : '직접 연결이 막혔어요 · 카메라 화면에서 중계 서버(TURN)를 설정해 주세요', 'warn');
+        clearTimeout(discT);
+        if (st === 'checking' && !gotStream && !reconnecting) setPill('#vStatus', '연결 경로 찾는 중…');
+        else if (st === 'disconnected' && gotStream) {
+          // 잠깐 끊겼다 돌아오는 경우도 있어서 3초 기다린 뒤 판단
+          discT = setTimeout(() => { if (pc.iceConnectionState !== 'connected' && pc.iceConnectionState !== 'completed') reconnectNow('네트워크가 바뀌어 다시 연결 중…'); }, 3000);
+        } else if (st === 'failed') {
+          if (gotStream) reconnectNow('연결이 끊겨 다시 연결 중…');
+          else setPill('#vStatus', turnOn
+            ? '연결 실패 · 다시 시도 중'
+            : '직접 연결이 막혔어요 · 카메라 화면에서 중계 서버(TURN)를 설정해 주세요', 'warn');
+        }
       });
     }, 100);
   }
+
   function onData(msg) {
+    lastMsg = Date.now();
+    if (msg?.t === 'hb') { hbSeen = true; return; }
     if (msg?.t !== 'event') return;
     flashBadge('#vBadge', LABEL[msg.type]);
     if (msg.notified) addLog('#vLog', LABEL[msg.type], msg.at);
   }
 
-  peer = new Peer(peerOpts(ice));
-  peer.on('open', connect);
-  peer.on('call', c => {
-    try { call?.close(); } catch {}
-    call = c;
-    c.answer();                                   // 보기만 하므로 내 영상은 보내지 않음
-    c.on('stream', s => {
-      v.srcObject = s; v.play().catch(() => {});
-      setPill('#vStatus', '● 실시간', 'ok');
-      setTimeout(async () => { const r = c.peerConnection && await routeType(c.peerConnection); if (r && call === c) setPill('#vStatus', '● 실시간 · ' + r, 'ok'); }, 1500);
-    });
-    c.on('close', () => { if (call === c) { v.srcObject = null; scheduleRetry(2000); } });
-  });
-  peer.on('error', err => {
-    if (err.type === 'peer-unavailable') { setPill('#vStatus', '카메라 기기가 꺼져 있어요 · 다시 시도 중', 'warn'); scheduleRetry(8000); }
-    else if (['network', 'server-error', 'socket-error', 'socket-closed', 'disconnected'].includes(err.type)) { setPill('#vStatus', '네트워크 문제 · 다시 시도 중', 'warn'); scheduleRetry(5000); }
-  });
-  peer.on('disconnected', () => scheduleRetry(3000));
+  // 신호 감시: 카메라 신호가 7초 넘게 끊기면 네트워크가 바뀐 것으로 보고 다시 연결
+  setInterval(() => {
+    if (document.visibilityState !== 'visible' || reconnecting) return;
+    if (hbSeen && gotStream && Date.now() - lastMsg > 7000) reconnectNow('네트워크가 바뀌어 다시 연결 중…');
+  }, 2000);
+  // 네트워크 변경 신호를 주는 기기에서는 더 빨리 확인
+  const quickCheck = () => setTimeout(() => {
+    if (!reconnecting && gotStream && Date.now() - lastMsg > 3000) reconnectNow('네트워크가 바뀌어 다시 연결 중…');
+  }, 3500);
+  window.addEventListener('online', quickCheck);
+  navigator.connection?.addEventListener?.('change', quickCheck);
 
-  // 폰에서 앱을 다시 열었을 때 즉시 재연결
+  // 폰에서 앱을 다시 열었을 때 바로 확인
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && (!conn || !conn.open || !v.srcObject)) { v.srcObject = null; connect(); }
+    if (document.visibilityState !== 'visible') return;
+    if (!conn || !conn.open || !gotStream || (hbSeen && Date.now() - lastMsg > 5000)) reconnectNow('다시 연결 중…');
   });
+
+  makePeer();
 }
 </script>
 </body>
